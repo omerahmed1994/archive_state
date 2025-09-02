@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- =====================================================================
+         Partner Ledger Report (refactored to align with new python code)
+         ===================================================================== -->
+
+    <!-- ---------------------------------------------------------------------
+         Main report template
+         ------------------------------------------------------------------ -->
+    <template id="partner_ledger_report">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <t t-call="web.external_layout">
+                    <t t-set="report_title">Partner Ledger Report</t>
+                    <t t-call="snd_account_report.partner_ledger_report_base"/>
+                </t>
+            </t>
+        </t>
+    </template>
+
+    <!-- ---------------------------------------------------------------------
+         Re-usable header for every partner / currency block
+         ------------------------------------------------------------------ -->
+    <template id="snd_account_report.partner_ledger_block_header">
+        <div class="block_header mb-1">
+            <div class="row">
+                <div class="col-6">
+                    <strong>Partner:</strong>
+                    <span t-esc="partner_id.name"/>
+                </div>
+                <div class="col-6" t-if="currency_id">
+                    <strong>Currency:</strong>
+                    <span t-esc="currency_id.name"/>
+                </div>
+            </div>
+            <!-- Optional filters coming from the wizard (only rendered when set) -->
+            <div class="row" t-if="form.get('journals')">
+                <div class="col-12">
+                    <strong>Journals:</strong>
+                    <span t-esc="form['journals']"/>
+                </div>
+            </div>
+            <div class="row" t-if="form.get('analytic_accounts')">
+                <div class="col-12">
+                    <strong>Analytic Accounts:</strong>
+                    <span t-esc="form['analytic_accounts']"/>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <!-- ---------------------------------------------------------------------
+         Table header (2 rows) – no more references to deprecated 'cash' blocks
+         ------------------------------------------------------------------ -->
+    <template id="snd_account_report.partner_ledger_table_header">
+        <thead class="border border-dark text-center">
+            <tr class="subtitle-background">
+                <th rowspan="2">Date</th>
+                <th rowspan="2">Account</th>
+                <th t-if="form.get('show_document_type')" rowspan="2">Document Type</th>
+                <th t-if="form.get('show_partner')" rowspan="2">Partner</th>
+                <th rowspan="2">Description</th>
+                <th t-if="form.get('show_reference')" rowspan="2">Ref</th>
+                <th t-if="form.get('show_entry_number')" rowspan="2">Entry Number</th>
+
+                <!-- Foreign currency columns (partner block only) -->
+                <t t-if="block_type == 'partner' and form.get('show_foreign_currency')">
+                    <th t-att-colspan="3 if form.get('show_foreign_balance') else 2">Amount</th>
+                </t>
+                <!-- When not grouping by currency, only show currency + amount -->
+                <t t-elif="form.get('show_foreign_currency')">
+                    <th colspan="2">Foreign Currency</th>
+                </t>
+
+                <!-- Base currency columns (always shown for general block, optional otherwise) -->
+                <th t-if="show_base_currency" t-att-colspan="3 if form.get('show_base_balance') else 2">Amount</th>
+            </tr>
+            <tr class="subtitle-background">
+                <!-- Second header row – dynamically rendered depending on first row logic -->
+                <t t-if="block_type == 'partner' and form.get('show_foreign_currency')">
+                    <th>Debit</th>
+                    <th>Credit</th>
+                    <th t-if="form.get('show_foreign_balance')">Balance</th>
+                </t>
+                <t t-elif="form.get('show_foreign_currency')">
+                    <th>Currency</th>
+                    <th>Amount</th>
+                </t>
+
+                <t t-if="show_base_currency">
+                    <th>Debit</th>
+                    <th>Credit</th>
+                    <th t-if="form.get('show_base_balance')">Balance</th>
+                </t>
+            </tr>
+        </thead>
+    </template>
+
+    <!-- ---------------------------------------------------------------------
+         Initial balance line (helper template)
+         ------------------------------------------------------------------ -->
+    <template id="snd_account_report.partner_ledger_initial_balance">
+        <tr>
+            <td t-att-colspan="colspan">Initial Balance</td>
+
+            <!-- Foreign currency section (only for partner block) -->
+            <t t-if="block_type == 'partner' and init_balance.get('currency_id')">
+                <td t-if="form.get('show_foreign_currency')">
+                    <t t-if="init_balance['amount_balance'] >= 0" t-esc="init_balance['amount_balance']" t-options="{'widget': 'monetary', 'display_currency': init_balance['currency_id']}"/>
+                </td>
+                <td t-if="form.get('show_foreign_currency')">
+                    <t t-if="init_balance['amount_balance'] < 0" t-esc="abs(init_balance['amount_balance'])" t-options="{'widget': 'monetary', 'display_currency': init_balance['currency_id']}"/>
+                </td>
+                <td t-if="form.get('show_foreign_balance')">
+                    <t t-esc="init_balance['amount_balance']" t-options="{'widget': 'monetary', 'display_currency': init_balance['currency_id']}"/>
+                </td>
+            </t>
+            <t t-elif="form.get('show_foreign_currency')">
+                <td colspan="2"/>
+            </t>
+
+            <!-- Base currency section -->
+            <t t-if="show_base_currency">
+                <td>
+                    <t t-if="init_balance['balance'] >= 0" t-esc="init_balance['balance']" t-options="{'widget': 'monetary', 'display_currency': init_balance['company_currency_id']}"/>
+                </td>
+                <td>
+                    <t t-if="init_balance['balance'] < 0" t-esc="abs(init_balance['balance'])" t-options="{'widget': 'monetary', 'display_currency': init_balance['company_currency_id']}"/>
+                </td>
+                <td t-if="form.get('show_base_balance')">
+                    <t t-esc="init_balance['balance']" t-options="{'widget': 'monetary', 'display_currency': init_balance['company_currency_id']}"/>
+                </td>
+            </t>
+        </tr>
+    </template>
+
+    <!-- ---------------------------------------------------------------------
+         Amount-to-text helper – unchanged (kept generic)
+         ------------------------------------------------------------------ -->
+    <template id="snd_account_report.partner_ledger_amount_to_text">
+        <t t-if="amount_to_text == 0">
+            <strong>Zero Balance</strong>
+        </t>
+        <t t-elif="amount_to_text > 0">
+            <strong>Debit Balance With&nbsp;</strong>
+            <strong t-esc="amount_to_text_currency.amount_to_text(abs(amount_to_text))"/>
+        </t>
+        <t t-else="">
+            <strong>Credit Balance With&nbsp;</strong>
+            <strong t-esc="amount_to_text_currency.amount_to_text(abs(amount_to_text))"/>
+        </t>
+    </template>
+
+    <!-- ---------------------------------------------------------------------
+         Table body – logic simplified (no more 'cash' path)
+         ------------------------------------------------------------------ -->
+    <template id="snd_account_report.partner_ledger_table_tbody">
+        <tbody class="border border-dark">
+            <!-- Opening balance -->
+            <t t-if="form.get('include_opening_balance')">
+                <t t-call="snd_account_report.partner_ledger_initial_balance"/>
+                <t t-set="balance" t-value="balance + init_balance['balance']"/>
+                <t t-set="amount_balance" t-value="amount_balance + init_balance['amount_balance']"/>
+            </t>
+
+            <!-- Move lines -->
+            <t t-foreach="moveline_ids" t-as="line">
+                <t t-set="balance" t-value="balance + line.balance"/>
+                <t t-set="amount_balance" t-value="amount_balance + line.amount_currency"/>
+                <tr>
+                    <td><t t-esc="line.date"/></td>
+                    <td><span t-field="line.account_id"/></td>
+                    <td t-if="form.get('show_document_type')"><t t-esc="line.document_type"/></td>
+                    <td t-if="form.get('show_partner')"><t t-esc="line.partner_id.name"/></td>
+                    <td><t t-esc="line.name"/></td>
+                    <td t-if="form.get('show_reference')"><t t-esc="line.ref"/></td>
+                    <td t-if="form.get('show_entry_number')"><t t-esc="line.move_id.name"/></td>
+
+                    <!-- Foreign currency columns (partner block) -->
+                    <t t-if="block_type == 'partner'">
+                        <td t-if="form.get('show_foreign_currency')" class="text-end">
+                            <t t-esc="line.amount_currency if line.amount_currency > 0 else 0" t-options="{'widget': 'monetary', 'display_currency': line.currency_id}"/>
+                        </td>
+                        <td t-if="form.get('show_foreign_currency')" class="text-end">
+                            <t t-esc="0 if line.amount_currency > 0 else abs(line.amount_currency)" t-options="{'widget': 'monetary', 'display_currency': line.currency_id}"/>
+                        </td>
+                        <td t-if="form.get('show_foreign_balance')" class="text-end">
+                            <t t-esc="amount_balance" t-options="{'widget': 'monetary', 'display_currency': line.currency_id}"/>
+                        </td>
+                    </t>
+                    <!-- Generic foreign currency columns -->
+                    <t t-elif="form.get('show_foreign_currency')">
+                        <td><t t-esc="line.currency_id.name"/></td>
+                        <td class="text-end"><t t-esc="line.amount_currency" t-options="{'widget': 'monetary', 'display_currency': line.currency_id}"/></td>
+                    </t>
+
+                    <!-- Base currency -->
+                    <t t-if="show_base_currency">
+                        <td class="text-end"><t t-esc="line.debit" t-options="{'widget': 'monetary', 'display_currency': line.company_currency_id}"/></td>
+                        <td class="text-end"><t t-esc="line.credit" t-options="{'widget': 'monetary', 'display_currency': line.company_currency_id}"/></td>
+                        <td t-if="form.get('show_base_balance')" class="text-end"><t t-esc="balance" t-options="{'widget': 'monetary', 'display_currency': line.company_currency_id}"/></td>
+                    </t>
+                </tr>
+            </t>
+
+            <!-- Totals row -->
+            <tr class="subtitle-background o_total">
+                <td t-att-colspan="colspan">Total</td>
+
+                <!-- Foreign currency totals (partner) -->
+                <t t-if="block_type == 'partner' and block.get('currency_id')">
+                    <td t-if="form.get('show_foreign_currency')">
+                        <t t-esc="block['total_amount_currency_debit']" t-options="{'widget': 'monetary', 'display_currency': block['currency_id']}"/>
+                    </td>
+                    <td t-if="form.get('show_foreign_currency')">
+                        <t t-esc="block['total_amount_currency_credit']" t-options="{'widget': 'monetary', 'display_currency': block['currency_id']}"/>
+                    </td>
+                    <td t-if="form.get('show_foreign_balance')"/>
+                </t>
+                <t t-elif="form.get('show_foreign_currency')">
+                    <td colspan="2"/>
+                </t>
+
+                <!-- Base currency totals -->
+                <t t-if="show_base_currency">
+                    <td><t t-esc="block['total_debit']" t-options="{'widget': 'monetary', 'display_currency': block['company_currency_id']}"/></td>
+                    <td><t t-esc="block['total_credit']" t-options="{'widget': 'monetary', 'display_currency': block['company_currency_id']}"/></td>
+                    <td t-if="form.get('show_base_balance')"/>
+                </t>
+            </tr>
+
+            <!-- Amount-to-text row -->
+            <t t-set="debit_balance" t-value="balance if balance > 0 else 0"/>
+            <t t-set="credit_balance" t-value="0 if balance > 0 else abs(balance)"/>
+            <t t-set="debit_amount_balance" t-value="amount_balance if amount_balance > 0 else 0"/>
+            <t t-set="credit_amount_balance" t-value="0 if amount_balance > 0 else abs(amount_balance)"/>
+
+            <tr class="subtitle-background text-dark">
+                <td t-att-colspan="colspan">
+                    <t t-if="show_base_currency" t-call="snd_account_report.partner_ledger_amount_to_text">
+                        <t t-set="amount_to_text" t-value="balance"/>
+                        <t t-set="amount_to_text_currency" t-value="block['company_currency_id']"/>
+                    </t>
+                    <t t-if="block_type == 'partner' and block.get('currency_id') and form.get('show_foreign_currency')" t-call="snd_account_report.partner_ledger_amount_to_text">
+                        <t t-set="amount_to_text" t-value="amount_balance"/>
+                        <t t-set="amount_to_text_currency" t-value="block['currency_id']"/>
+                    </t>
+                </td>
+
+                <!-- Foreign currency debit / credit balances -->
+                <t t-if="block_type == 'partner' and block.get('currency_id')">
+                    <td t-if="form.get('show_foreign_currency')">
+                        <t t-if="debit_amount_balance" t-esc="debit_amount_balance" t-options="{'widget': 'monetary', 'display_currency': block['currency_id']}"/>
+                    </td>
+                    <td t-if="form.get('show_foreign_currency')">
+                        <t t-if="credit_amount_balance" t-esc="credit_amount_balance" t-options="{'widget': 'monetary', 'display_currency': block['currency_id']}"/>
+                    </td>
+                    <td t-if="form.get('show_foreign_balance')"/>
+                </t>
+                <t t-elif="form.get('show_foreign_currency')">
+                    <td colspan="2"/>
+                </t>
+
+                <!-- Base currency debit / credit balances -->
+                <t t-if="show_base_currency">
+                    <td>
+                        <t t-if="debit_balance" t-esc="debit_balance" t-options="{'widget': 'monetary', 'display_currency': block['company_currency_id']}"/>
+                    </td>
+                    <td>
+                        <t t-if="credit_balance" t-esc="credit_balance" t-options="{'widget': 'monetary', 'display_currency': block['company_currency_id']}"/>
+                    </td>
+                    <td t-if="form.get('show_base_balance')"/>
+                </t>
+            </tr>
+        </tbody>
+    </template>
+
+    <!-- ---------------------------------------------------------------------
+         Report header (title + date range)
+         ------------------------------------------------------------------ -->
+    <template id="snd_account_report.partner_ledger_report_header_title">
+        <div class="row text-center">
+            <div class="col-12">
+                <h2><t t-out="report_title"/></h2>
+            </div>
+        </div>
+        <div class="row text-center mb-4">
+            <div class="col-12">
+                <strong>From:</strong>&nbsp;<span t-esc="form['date_from']"/>
+                &nbsp;–&nbsp;
+                <strong>To:</strong>&nbsp;<span t-esc="form['date_to']"/>
+            </div>
+        </div>
+    </template>
+
+    <!-- ---------------------------------------------------------------------
+         Base report – iterates over blocks produced by python code
+         ------------------------------------------------------------------ -->
+    <template id="snd_account_report.partner_ledger_report_base">
+        <div class="page">
+            <!-- Header (hidden inside each page for PDF, outside for HTML) -->
+            <t t-if="report_type != 'pdf'" t-call="snd_account_report.partner_ledger_report_header_title"/>
+
+            <!-- Iterate over blocks (partner / general) -->
+            <t t-foreach="data" t-as="block">
+                <t t-if="report_type == 'pdf'" t-call="snd_account_report.partner_ledger_report_header_title"/>
+
+                <!-- Extract frequently used values -->
+                <t t-set="block_type" t-value="block['block_type']"/>
+                <t t-set="currency_id" t-value="block['currency_id']"/>
+                <t t-set="partner_id" t-value="block['partner_id']"/>
+                <t t-set="moveline_ids" t-value="block['moveline_ids']"/>
+                <t t-set="init_balance" t-value="block['init_balance']"/>
+
+                <!-- Table layout helpers -->
+                <t t-set="colspan" t-value="form['colspan']"/>
+                <t t-set="show_base_currency" t-value="form['show_base_currency'] or block_type == 'general'"/>
+
+                <!-- Reset running totals -->
+                <t t-set="balance" t-value="0"/>
+                <t t-set="amount_balance" t-value="0"/>
+
+                <!-- Block header & table -->
+                <t t-call="snd_account_report.partner_ledger_block_header"/>
+                <table class="table table-hover table-sm text-start snd-account-report-table o_ignore_layout_styling">
+                    <t t-call="snd_account_report.partner_ledger_table_header"/>
+                    <t t-call="snd_account_report.partner_ledger_table_tbody"/>
+                </table>
+            </t>
+        </div>
+    </template>
+</odoo>
